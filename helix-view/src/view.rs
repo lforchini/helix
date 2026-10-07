@@ -39,11 +39,24 @@ impl JumpList {
         Self { jumps, current: 0 }
     }
 
+    pub fn at_tip(&self) -> bool {
+        self.current == self.jumps.len()
+    }
+
+    pub fn would_push(&self, doc_id: DocumentId, selection: &Selection) -> bool {
+        match self.jumps.back() {
+            Some((last_doc_id, last_selection)) => {
+                *last_doc_id != doc_id || last_selection != selection
+            }
+            None => true,
+        }
+    }
+
     fn push_impl(&mut self, jump: Jump) -> usize {
         let mut num_removed_from_front = 0;
         self.jumps.truncate(self.current);
         // don't push duplicates
-        if self.jumps.back() != Some(&jump) {
+        if self.would_push(jump.0, &jump.1) {
             // If the jumplist is full, drop the oldest item.
             while self.jumps.len() >= JUMP_LIST_CAPACITY {
                 self.jumps.pop_front();
@@ -116,6 +129,13 @@ impl JumpList {
 
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = &Jump> {
         self.jumps.iter()
+    }
+
+    pub fn iter_with_current(&self) -> impl DoubleEndedIterator<Item = (bool, &Jump)> {
+        self.jumps
+            .iter()
+            .enumerate()
+            .map(move |(index, jump)| (index == self.current, jump))
     }
 
     /// Applies a [`Transaction`] of changes to the jumplist.

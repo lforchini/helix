@@ -861,7 +861,7 @@ impl Default for CursorShapeConfig {
 }
 
 /// bufferline render modes
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum BufferLine {
     /// Don't render bufferline
@@ -869,6 +869,8 @@ pub enum BufferLine {
     Never,
     /// Always render
     Always,
+    /// Render jumplist instead of open buffers
+    Jumplist,
     /// Only if multiple buffers are open
     Multiple,
 }

@@ -659,8 +659,12 @@ impl EditorView {
         Some(OverlayHighlights::Homogeneous { highlight, ranges })
     }
 
-    /// Render bufferline at the top
-    pub fn render_bufferline(editor: &Editor, viewport: Rect, surface: &mut Surface) {
+    fn render_bufferline_entries<'a>(
+        editor: &Editor,
+        viewport: Rect,
+        surface: &mut Surface,
+        entries: impl IntoIterator<Item = (bool, &'a Document, Option<usize>)>,
+    ) {
         let scratch = PathBuf::from(SCRATCH_BUFFER_NAME); // default filename to use for scratch buffer
         surface.clear_with(
             viewport,
@@ -681,9 +685,8 @@ impl EditorView {
             .unwrap_or_else(|| editor.theme.get("ui.statusline.inactive"));
 
         let mut x = viewport.x;
-        let current_doc = view!(editor).doc;
 
-        for doc in editor.documents() {
+        for (is_current, doc, line) in entries {
             let fname = doc
                 .path()
                 .unwrap_or(&scratch)
@@ -692,13 +695,21 @@ impl EditorView {
                 .to_str()
                 .unwrap_or_default();
 
-            let style = if current_doc == doc.id() {
+            let style = if is_current {
                 bufferline_active
             } else {
                 bufferline_inactive
             };
 
-            let text = format!(" {}{} ", fname, if doc.is_modified() { "[+]" } else { "" });
+            let text = match line {
+                Some(line) => format!(
+                    " {}:{}{} ",
+                    fname,
+                    line,
+                    if doc.is_modified() { "[+]" } else { "" },
+                ),
+                None => format!(" {}{} ", fname, if doc.is_modified() { "[+]" } else { "" }),
+            };
             let used_width = viewport.x.saturating_sub(x);
             let rem_width = surface.area.width.saturating_sub(used_width);
 
@@ -710,6 +721,66 @@ impl EditorView {
                 break;
             }
         }
+    }
+
+    /// Render bufferline at the top
+    pub fn render_bufferline(editor: &Editor, viewport: Rect, surface: &mut Surface) {
+        let current_doc = view!(editor).doc;
+        Self::render_bufferline_entries(
+            editor,
+            viewport,
+            surface,
+            editor
+                .documents()
+                .map(|doc| (current_doc == doc.id(), doc, None)),
+        );
+    }
+
+    /// Render jumplist at the top
+    pub fn render_jumplist(editor: &Editor, viewport: Rect, surface: &mut Surface) {
+        let view = view!(editor);
+
+        let at_tip = view.jumps.at_tip();
+        let (extra, current_is_stored) = if at_tip {
+            let current_doc = &editor.documents[&view.doc];
+            let current_selection = current_doc.selection(view.id);
+            let would_push = view.jumps.would_push(view.doc, current_selection);
+
+            (
+                would_push.then_some((current_doc, current_selection)),
+                !would_push,
+            )
+        } else {
+            (None, false)
+        };
+
+        let mut found_stored_current = false;
+        let entries = extra
+            .into_iter()
+            .map(|(doc, selection)| (true, doc, selection))
+            .chain(view.jumps.iter_with_current().rev().filter_map(
+                |(is_current, (doc_id, selection))| {
+                    editor.documents.get(doc_id).map(|doc| {
+                        let is_current = is_current
+                            || (current_is_stored
+                                && !std::mem::replace(&mut found_stored_current, true));
+                        (is_current, doc, selection)
+                    })
+                },
+            ));
+
+        Self::render_bufferline_entries(
+            editor,
+            viewport,
+            surface,
+            entries.map(|(is_current, doc, selection)| {
+                (
+                    is_current,
+                    doc,
+                    Some(selection.primary().cursor_line(doc.text().slice(..)) + 1),
+                )
+            }),
+        );
     }
 
     pub fn render_gutter<'d>(
@@ -1637,7 +1708,9 @@ impl Component for EditorView {
         // if the terminal size suddenly changed, we need to trigger a resize
         cx.editor.resize(editor_area);
 
-        if use_bufferline {
+        if matches!(config.bufferline, BufferLine::Jumplist) {
+            Self::render_jumplist(cx.editor, area.with_height(1), surface);
+        } else if use_bufferline {
             Self::render_bufferline(cx.editor, area.with_height(1), surface);
         }
 
